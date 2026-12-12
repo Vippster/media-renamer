@@ -1,0 +1,91 @@
+# Media Renamer 2.0
+
+Media Renamer gives your movie and TV files clean, consistent names. Drop in your videos, press **Match** to look each one up online, check the new names, then press **Rename**. It can also sort the renamed files into your library folders.
+
+It's a small native desktop app written in Rust, for Windows and Mac.
+
+![Media Renamer 2.0](shots/release.png)
+
+## What it does
+
+- **Two lists side by side.** Original Files on the left, New Names on the right, so you can see every change before it happens.
+- **Match.** Choose Episode, Movie, or Smart Mode, which works out whether each file is a TV episode or a movie.
+- **Online lookups.**
+  - **TVmaze** for TV, with no key needed.
+  - **TheMovieDB (TMDb)** for movies and TV, using your own free key.
+  - **TheTVDB** for TV, using your own key.
+- **Name formats you can edit.** The defaults are:
+  - Episodes: `{n} - {s00e00} - {t}`, which gives `Show - S01E02 - Title`.
+  - Movies: `{n.colon(' - ')} ({y})`, which gives `Movie (2024)`.
+  - Bindings: `n`, `t`, `s`, `e`, `s00e00`, `sxe`, `airdate`, `y`, `ny`. A `/` in a format makes folders.
+- **Rename actions.** Move, Copy, Keeplink, Symlink, or Hardlink.
+- **Sort into Library.** Puts each file in your Movies, Animated Movies, TV Shows, Animated TV, Anime, or Documentaries folder. It shows you the list before it moves anything.
+- **Extra files follow their video**, if you want them to. This covers `.nfo` files and pictures such as posters.
+- **MKV titles.** Optionally writes the title into MKV files with MKVToolNix's `mkvpropedit`.
+- **Undo and history**, so you can reverse the last rename.
+- **Presets** that save your favourite formats.
+- **Themes.** Midnight, Dark, Forest, and Classic.
+
+## Setting up your TMDb and TheTVDB keys
+
+TVmaze works straight away. TMDb and TheTVDB need a key of your own:
+
+1. **TheMovieDB.** Get a free key at [themoviedb.org/settings/api](https://www.themoviedb.org/settings/api). Either the v3 API key or the v4 read access token works.
+2. **TheTVDB.** Get a key at [thetvdb.com/api-information](https://thetvdb.com/api-information). If your key needs a subscriber PIN, you'll get that there too.
+3. In Media Renamer, open **Preferences** and paste them into:
+   - **TheMovieDB API key**
+   - **TheTVDB API key**
+   - **TheTVDB subscriber PIN**, only if your key needs one
+
+Sources without a key are marked "(needs API key)" and are skipped until you add one.
+
+Your keys are saved only in your own settings file, never in this repository:
+
+- **Windows:** `%APPDATA%\MediaRenamer2\config.json`
+- **Mac:** `~/Library/Application Support/MediaRenamer2/config.json`
+
+On first run, settings from Media Renamer 1 are copied across if they exist. Never commit your `config.json` or paste your keys into an issue.
+
+## Building and running on Windows
+
+1. Install Rust from [rustup.rs](https://rustup.rs). The repo uses the 2024 edition, so you need a recent stable toolchain.
+2. Open a terminal in the repo folder.
+3. Build and start it:
+
+   ```
+   cargo run --release
+   ```
+
+   Or build only:
+
+   ```
+   cargo build --release
+   ```
+
+   The program is `target\release\MediaRenamer2.exe`, with the app icon built in. It's a single exe, so you can copy it anywhere.
+
+4. *(Optional)* Install [MKVToolNix](https://mkvtoolnix.download/) so Media Renamer can write MKV titles. It looks for `mkvpropedit.exe` in the standard MKVToolNix install folder.
+
+## Building on a Mac
+
+```
+sh package-mac.sh
+```
+
+This builds one app for both Apple-chip and Intel Macs, **Media Renamer 2.0.app**, plus a `.dmg` for sharing, in `dist/mac`. For MKV titles, install MKVToolNix, for example with `brew install mkvtoolnix`.
+
+## Tests
+
+```
+cargo test
+```
+
+## How it works
+
+[MECHANICS.md](MECHANICS.md) lists the rules the app follows and where each one came from. It covers file-name patterns, lookup services, the rename panel, and Smart Mode.
+
+## Screenshots
+
+The Rename screen, full size on a Mac:
+
+![Media Renamer on a Mac](shots/mac.png)
