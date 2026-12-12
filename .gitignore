@@ -1,0 +1,15 @@
+# Build output
+/target/
+/dist/
+
+# Secrets and local settings (the app keeps its real config in %APPDATA%)
+.env
+.env.*
+*.key
+*.pem
+config.json
+history.json
+
+# OS junk
+.DS_Store
+Thumbs.db

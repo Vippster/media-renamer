@@ -1,0 +1,33 @@
+[package]
+name = "media-renamer-2"
+version = "2.0.0"
+edition = "2024"
+description = "Media Renamer 2.0"
+
+[[bin]]
+name = "MediaRenamer2"
+path = "src/main.rs"
+
+[dependencies]
+eframe = "0.37.0"
+png = "0.18.1"
+regex = "1.13.2"
+rfd = "0.18.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1.0.154"
+ureq = "3.5.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Same version eframe uses; only for "don't take focus" during screenshot runs.
+winit = "0.30"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+# Smaller, faster Windows program for sharing.
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

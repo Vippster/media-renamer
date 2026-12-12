@@ -1,0 +1,256 @@
+{
+ "version": 1,
+ "values": [
+  {
+   "name": "launcher kind",
+   "group": "launcher",
+   "value": "Launch4j stub starting FileBot.jar",
+   "source": "function 0x405d30, RCDATA 14"
+  },
+  {
+   "name": "minimum Java version",
+   "group": "launcher",
+   "value": "1.8.0",
+   "source": "function 0x404740, RCDATA 2"
+  },
+  {
+   "name": "Java search order",
+   "group": "launcher",
+   "value": "JRE first, then JDK",
+   "source": "function 0x404740, RCDATA 18 = 1"
+  },
+  {
+   "name": "runtime bits value",
+   "group": "launcher",
+   "value": 32,
+   "source": "function 0x405d30, RCDATA 20"
+  },
+  {
+   "name": "single instance",
+   "group": "launcher",
+   "value": false,
+   "source": "function 0x405d30 (no mutex resource 23)"
+  },
+  {
+   "name": "32-bit heap cap",
+   "group": "launcher",
+   "value": 1024,
+   "unit": "MB",
+   "source": "function 0x4033f0"
+  },
+  {
+   "name": "splash timeout default",
+   "group": "launcher",
+   "value": 60,
+   "unit": "s",
+   "source": "function 0x4013b0"
+  },
+  {
+   "name": "start-up error message",
+   "group": "launcher",
+   "value": "An error occurred while starting the application.",
+   "source": "function 0x401ed0, RCDATA 101"
+  },
+  {
+   "name": "debug log file",
+   "group": "launcher",
+   "value": "launch4j.log",
+   "source": "function 0x401c30"
+  },
+  {
+   "name": "TVmaze base URL",
+   "group": "lookup",
+   "value": "https://api.tvmaze.com",
+   "source": "TVMazeClient.getResource (was http://)"
+  },
+  {
+   "name": "TVmaze episode order",
+   "group": "lookup",
+   "value": "airdate",
+   "source": "TVMazeClient.vetoRequestParameter"
+  },
+  {
+   "name": "TMDb API version",
+   "group": "lookup",
+   "value": 3,
+   "source": "TMDbClient field version"
+  },
+  {
+   "name": "TMDb host",
+   "group": "lookup",
+   "value": "api.themoviedb.org",
+   "source": "TMDbClient field host"
+  },
+  {
+   "name": "TMDb requests per window",
+   "group": "lookup",
+   "value": 35,
+   "source": "TMDbClient.<clinit> FloodLimit"
+  },
+  {
+   "name": "TMDb window",
+   "group": "lookup",
+   "value": 10,
+   "unit": "s",
+   "source": "TMDbClient.<clinit> FloodLimit"
+  },
+  {
+   "name": "TMDb minimum query length",
+   "group": "lookup",
+   "value": 3,
+   "source": "TMDbClient.searchMovie (unless a year is given)"
+  },
+  {
+   "name": "TMDb drops undated results",
+   "group": "lookup",
+   "value": true,
+   "source": "TMDbClient.lambda$searchMovie$0"
+  },
+  {
+   "name": "TMDb key",
+   "group": "lookup",
+   "value": "person's own",
+   "estimated": true
+  },
+  {
+   "name": "episode format",
+   "group": "rename",
+   "value": "{n} - {s00e00} - {t}",
+   "source": "FormatDialog.properties episode.example[0]"
+  },
+  {
+   "name": "movie format",
+   "group": "rename",
+   "value": "{n.colon(' - ')} ({y})",
+   "source": "FormatDialog.properties movie.example[0] (CD/subtitle parts dropped)"
+  },
+  {
+   "name": "illegal characters",
+   "group": "rename",
+   "value": "\\/:*?\"<>|",
+   "source": "FileUtilities.ILLEGAL_CHARACTERS"
+  },
+  {
+   "name": "name/year split",
+   "group": "rename",
+   "value": "(.+)\\b[(]?((?:19|20)\\d{2})[)]?$",
+   "source": "TMDbClient.getNameYearMatcher"
+  },
+  {
+   "name": "episode number patterns",
+   "group": "rename",
+   "value": "season-episode words, SxxEyy, NxNN, N.NN",
+   "source": "SeasonEpisodeMatcher.<init> (subset)"
+  },
+  {
+   "name": "release-tag cleanup",
+   "group": "rename",
+   "value": "short tag list",
+   "estimated": true
+  },
+  {
+   "name": "autodetect series folder pattern",
+   "group": "autodetect",
+   "value": "TV.Shows|TV.Series|Season.[0-9]+",
+   "source": "AutoDetection.<clinit> SERIES_PATTERN"
+  },
+  {
+   "name": "autodetect movie folder pattern",
+   "group": "autodetect",
+   "value": "Movies",
+   "source": "AutoDetection.<clinit> MOVIE_PATTERN"
+  },
+  {
+   "name": "episode numbers rule weight (series, movie)",
+   "group": "autodetect",
+   "value": "+5, -1",
+   "source": "AutoDetection$Rules.apply"
+  },
+  {
+   "name": "movie year rule weight (series, movie)",
+   "group": "autodetect",
+   "value": "-1, 0",
+   "source": "AutoDetection$Rules.apply"
+  },
+  {
+   "name": "non-number name rule weight (series, movie)",
+   "group": "autodetect",
+   "value": "-1, +1",
+   "source": "AutoDetection$Rules.apply"
+  },
+  {
+   "name": "common number pattern threshold",
+   "group": "autodetect",
+   "value": 10,
+   "source": "AutoDetection$Rules.commonNumberPattern"
+  },
+  {
+   "name": "minimum movie year",
+   "group": "autodetect",
+   "value": 1950,
+   "source": "AutoDetection$Rules.containsMovieYear"
+  },
+  {
+   "name": "decision threshold",
+   "group": "autodetect",
+   "value": "one side >= +1 while the other <= -1",
+   "source": "AutoDetection$Rules.apply"
+  },
+  {
+   "name": "undecided files",
+   "group": "autodetect",
+   "value": "episode if numbered, else movie",
+   "estimated": true
+  },
+  {
+   "name": "match menu sections",
+   "group": "ui",
+   "value": "Episode Mode, Movie Mode, Smart Mode (Autodetect), Options",
+   "source": "RenamePanel.createFetchPopup"
+  },
+  {
+   "name": "auto-accept threshold",
+   "group": "settings",
+   "value": 0.85,
+   "source": "Media Renamer 1 config.py default auto_threshold"
+  },
+  {
+   "name": "cache days",
+   "group": "settings",
+   "value": 7,
+   "source": "Media Renamer 1 config.py default cache_days"
+  },
+  {
+   "name": "default theme",
+   "group": "settings",
+   "value": "midnight",
+   "source": "person's Media Renamer config.json"
+  },
+  {
+   "name": "rename actions",
+   "group": "rename",
+   "value": "move, copy, keeplink, symlink, hardlink",
+   "source": "RenamePanel.createSettingsPopup"
+  },
+  {
+   "name": "list row height",
+   "group": "ui",
+   "value": 28,
+   "unit": "px",
+   "source": "RenameList.<init> setFixedCellHeight(28)"
+  },
+  {
+   "name": "match/rename button gap",
+   "group": "ui",
+   "value": 30,
+   "unit": "px",
+   "source": "RenamePanel.<init> gapy 30px"
+  },
+  {
+   "name": "match confidence measure",
+   "group": "settings",
+   "value": "Dice similarity of titles",
+   "estimated": true
+  }
+ ]
+}
