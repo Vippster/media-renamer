@@ -4,7 +4,7 @@ Media Renamer gives your movie and TV files clean, consistent names. Drop in you
 
 It's a small native desktop app written in Rust, for Windows and Mac.
 
-![Media Renamer 2.0](shots/release.png)
+![Media Renamer 2.0 on Windows, with episodes matched and ready to rename](shots/windows-matched.jpg)
 
 ## Download
 
@@ -99,6 +99,24 @@ cargo test
 
 ## Screenshots
 
-The Rename screen, full size on a Mac:
+These use sample file names.
+
+**Match menu.** Choose a lookup source, Smart Mode, or the format and preference options:
+
+![The Match menu](shots/windows-match-menu.jpg)
+
+**After matching.** The original names are on the left and the new names on the right, before anything is renamed:
+
+![Episodes matched with TVmaze](shots/windows-matched.jpg)
+
+**Episodes.** Look up a show and see every episode with its air date. You can copy or save the list:
+
+![The Episodes screen showing The Expanse](shots/windows-episodes.jpg)
+
+**Preferences.** Edit the name format with a live preview, or click an example to use it:
+
+![Preferences, TV Format tab](shots/windows-preferences.jpg)
+
+**On a Mac.** The Rename screen at full size:
 
 ![Media Renamer on a Mac](shots/mac.png)
