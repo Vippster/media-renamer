@@ -11,9 +11,11 @@ It's a small native desktop app written in Rust, for Windows and Mac.
 **[Download the latest release (v2.0.0)](https://github.com/Vippster/media-renamer/releases/latest)**
 
 - **Windows:** download `MediaRenamer2.exe` and run it. There's nothing to install: it's a single program you can keep anywhere.
-- **Mac:** a build is coming soon. Until then you can [build it yourself](#building-on-a-mac).
+- **Mac:** download `MediaRenamer2-mac.dmg`, open it, and drag **Media Renamer 2.0** into Applications. One app runs on both Apple-chip and Intel Macs, on macOS 11 or later.
 
-Windows may show a SmartScreen warning the first time, because the program isn't code-signed. Click **More info**, then **Run anyway**.
+**First launch:**
+- **Windows** may show a SmartScreen warning, because the program isn't code-signed. Click **More info**, then **Run anyway**.
+- **Mac** may say the app can't be checked, because it isn't notarized by Apple. Right-click the app in Applications and choose **Open**, then **Open** again. If macOS still blocks it, go to **System Settings → Privacy & Security** and click **Open Anyway**. You only need to do this once.
 
 To use TMDb or TheTVDB, add your own keys first: see [Setting up your TMDb and TheTVDB keys](#setting-up-your-tmdb-and-thetvdb-keys).
 
@@ -80,6 +82,8 @@ You only need this if you want to change the code. Otherwise, use the [download]
 4. *(Optional)* Install [MKVToolNix](https://mkvtoolnix.download/) so Media Renamer can write MKV titles. It looks for `mkvpropedit.exe` in the standard MKVToolNix install folder, then on your PATH.
 
 ## Building on a Mac
+
+You only need this if you want to change the code. Otherwise, use the [download](#download).
 
 ```
 sh package-mac.sh
