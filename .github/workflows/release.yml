@@ -1,0 +1,107 @@
+# Builds Media Renamer for Windows, Linux and Mac.
+# Runs only when a version tag (v2.0.1, v2.1.0, ...) is pushed, or from the "Run workflow" button,
+# so it doesn't use Actions minutes on every commit. A tag run also attaches the builds to that tag's release.
+name: Release builds
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A second run for the same tag or branch cancels the one still going.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows
+            os: windows-latest
+          - name: linux
+            os: ubuntu-latest
+          - name: mac
+            os: macos-latest
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          # The Mac app is one program for Apple-chip and Intel Macs, so it needs both targets.
+          targets: ${{ matrix.name == 'mac' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      # Reuses compiled dependencies between runs, which saves minutes (most of all on Mac).
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install Linux build packages
+        if: matrix.name == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libssl-dev
+
+      - name: Build (Windows)
+        if: matrix.name == 'windows'
+        shell: bash
+        run: |
+          cargo build --release --locked
+          mkdir out
+          cp target/release/MediaRenamer2.exe out/MediaRenamer2.exe
+
+      - name: Build (Linux)
+        if: matrix.name == 'linux'
+        run: |
+          cargo build --release --locked
+          mkdir out
+          tar -czf out/MediaRenamer2-linux-x86_64.tar.gz -C target/release MediaRenamer2
+
+      # package-mac.sh builds both Mac targets, joins them, signs ad hoc (not notarized) and makes the .dmg.
+      - name: Build (Mac)
+        if: matrix.name == 'mac'
+        run: |
+          sh package-mac.sh
+          mkdir out
+          cp "dist/mac/Media Renamer 2.0.dmg" out/MediaRenamer2-mac.dmg
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MediaRenamer2-${{ matrix.name }}
+          path: out/*
+          if-no-files-found: error
+          retention-days: 14
+
+  # Only for a tag: put all three builds on that tag's GitHub release, making the release if it doesn't exist yet.
+  release:
+    name: Attach to release
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+
+      - name: Upload to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          ls -l out
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" out/* --clobber
+          else
+            gh release create "$TAG" out/* --title "Media Renamer ${TAG#v}" --generate-notes
+          fi
