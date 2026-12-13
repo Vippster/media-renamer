@@ -25,14 +25,6 @@ impl Source {
     pub fn is_movie(self) -> bool {
         self == Source::TmdbMovies
     }
-    /// The provider ids Media Renamer 1 stores in config.json (tv_providers / movie_providers).
-    pub fn id(self) -> &'static str {
-        match self {
-            Source::TvMaze => "tvmaze",
-            Source::TmdbTv | Source::TmdbMovies => "tmdb",
-            Source::Tvdb => "tvdb",
-        }
-    }
     pub fn tv_from_id(id: &str) -> Option<Source> {
         match id {
             "tvmaze" => Some(Source::TvMaze),

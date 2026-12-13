@@ -561,7 +561,7 @@ impl App {
         let new_count = new_shows.keys().filter(|k| choices.get(*k).is_none_or(|c| *c == ShowChoice::Create)).count();
         let (mut confirm, mut cancel) = (false, false);
 
-        egui::Modal::new(Id::new("library-plan")).show(ctx, |ui| {
+        egui::Modal::new(Id::unique("library-plan")).show(ctx, |ui| {
             let size = ctx.content_rect().size();
             ui.set_width((size.x - 120.0).clamp(520.0, 1100.0));
             ui.heading(format!("{} into your library", verb(&action)));
@@ -950,7 +950,7 @@ impl App {
             }
         }
         let load = icons::button(&mut tb, &p, Icon::Folder, "Load Files", true);
-        egui::Popup::menu(&load).id(Id::new("load-files")).show(|ui| {
+        egui::Popup::menu(&load).id(Id::unique("load-files")).show(|ui| {
             if menu_item(ui, &p, Icon::Folder, "Select Folders", true) {
                 let dirs = rfd::FileDialog::new().pick_folders().unwrap_or_default();
                 self.add_paths(&dirs);
@@ -969,7 +969,7 @@ impl App {
             self.history_open = true;
         }
         let presets = icons::button(&mut tb, &p, Icon::Presets, "Presets", true);
-        egui::Popup::menu(&presets).id(Id::new("presets")).show(|ui| self.presets_menu(ui, ctx));
+        egui::Popup::menu(&presets).id(Id::unique("presets")).show(|ui| self.presets_menu(ui, ctx));
         if icons::button(&mut tb, &p, Icon::Undo, "Undo the last rename", !self.history.is_empty()).clicked() {
             self.undo();
         }
@@ -993,10 +993,10 @@ impl App {
             }
         }
         let fetch = icons::button(&mut tb, &p, Icon::Fetch, "Fetch Data", !self.busy);
-        egui::Popup::menu(&fetch).id(Id::new("fetch-names")).show(|ui| self.fetch_menu(ui, ctx));
+        egui::Popup::menu(&fetch).id(Id::unique("fetch-names")).show(|ui| self.fetch_menu(ui, ctx));
         tb.add_space(8.0);
         let settings = icons::button(&mut tb, &p, Icon::Gear, "Rename Options", true);
-        egui::Popup::menu(&settings).id(Id::new("rename-options")).show(|ui| self.rename_options_menu(ui));
+        egui::Popup::menu(&settings).id(Id::unique("rename-options")).show(|ui| self.rename_options_menu(ui));
 
         // Middle: Match above Rename, icon over text, 30px apart (RenamePanel layout "gapy 30px").
         let mut col = ui.new_child(UiBuilder::new().max_rect(mid).layout(egui::Layout::top_down(egui::Align::Center)));
@@ -1008,9 +1008,9 @@ impl App {
             if m.clicked() {
                 self.start_match(ctx, self.last_mode);
             }
-            egui::Popup::context_menu(&m).id(Id::new("fetch-ctx")).show(|ui| self.fetch_menu(ui, ctx));
+            egui::Popup::context_menu(&m).id(Id::unique("fetch-ctx")).show(|ui| self.fetch_menu(ui, ctx));
         } else {
-            egui::Popup::menu(&m).id(Id::new("fetch-main")).show(|ui| self.fetch_menu(ui, ctx));
+            egui::Popup::menu(&m).id(Id::unique("fetch-main")).show(|ui| self.fetch_menu(ui, ctx));
         }
         col.add_space(30.0);
         let has_names = self.items.iter().any(|i| i.name.is_some());
@@ -1019,7 +1019,7 @@ impl App {
         if r.clicked() {
             self.rename(ctx);
         }
-        egui::Popup::context_menu(&r).id(Id::new("rename-ctx")).show(|ui| self.rename_options_menu(ui));
+        egui::Popup::context_menu(&r).id(Id::unique("rename-ctx")).show(|ui| self.rename_options_menu(ui));
         col.add_space(14.0);
         col.label(egui::RichText::new(format!("Action: {}", self.cfg.action)).small().color(p.muted));
         if self.cfg.library_sort {
@@ -1829,7 +1829,7 @@ impl eframe::App for App {
             let mut y = r.top() + 12.0;
             for (panel, icon, label) in [(Panel::Rename, Icon::Rename, "Rename"), (Panel::Episodes, Icon::Episodes, "Episodes"), (Panel::Preferences, Icon::Preferences, "Preferences")] {
                 let item = Rect::from_min_size(pos2(r.left() + 8.0, y), vec2(r.width() - 16.0, 86.0));
-                let resp = ui.interact(item, Id::new(("nav", label)), Sense::click());
+                let resp = ui.interact(item, Id::unique(("nav", label)), Sense::click());
                 if self.panel == panel {
                     theme::card(ui.painter(), item, 8.0, p.hot_top, p.hot_bottom, p.accent, p.dark);
                 } else if resp.hovered() {
