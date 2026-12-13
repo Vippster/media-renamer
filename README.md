@@ -6,6 +6,17 @@ It's a small native desktop app written in Rust, for Windows and Mac.
 
 ![Media Renamer 2.0](shots/release.png)
 
+## Download
+
+**[Download the latest release (v2.0.0)](https://github.com/Vippster/media-renamer/releases/latest)**
+
+- **Windows:** download `MediaRenamer2.exe` and run it. There's nothing to install: it's a single program you can keep anywhere.
+- **Mac:** a build is coming soon. Until then you can [build it yourself](#building-on-a-mac).
+
+Windows may show a SmartScreen warning the first time, because the program isn't code-signed. Click **More info**, then **Run anyway**.
+
+To use TMDb or TheTVDB, add your own keys first: see [Setting up your TMDb and TheTVDB keys](#setting-up-your-tmdb-and-thetvdb-keys).
+
 ## What it does
 
 - **Two lists side by side.** Original Files on the left, New Names on the right, so you can see every change before it happens.
@@ -46,7 +57,9 @@ Your keys are saved only in your own settings file, never in this repository:
 
 On first run, settings from Media Renamer 1 are copied across if they exist. Never commit your `config.json` or paste your keys into an issue.
 
-## Building and running on Windows
+## Building from source on Windows
+
+You only need this if you want to change the code. Otherwise, use the [download](#download).
 
 1. Install Rust from [rustup.rs](https://rustup.rs). The repo uses the 2024 edition, so you need a recent stable toolchain.
 2. Open a terminal in the repo folder.
@@ -64,7 +77,7 @@ On first run, settings from Media Renamer 1 are copied across if they exist. Nev
 
    The program is `target\release\MediaRenamer2.exe`, with the app icon built in. It's a single exe, so you can copy it anywhere.
 
-4. *(Optional)* Install [MKVToolNix](https://mkvtoolnix.download/) so Media Renamer can write MKV titles. It looks for `mkvpropedit.exe` in the standard MKVToolNix install folder.
+4. *(Optional)* Install [MKVToolNix](https://mkvtoolnix.download/) so Media Renamer can write MKV titles. It looks for `mkvpropedit.exe` in the standard MKVToolNix install folder, then on your PATH.
 
 ## Building on a Mac
 
