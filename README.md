@@ -2,7 +2,7 @@
 
 Media Renamer gives your movie and TV files clean, consistent names. Drop in your videos, press **Match** to look each one up online, check the new names, then press **Rename**. It can also sort the renamed files into your library folders.
 
-It's a small native desktop app written in Rust, for Windows and Mac.
+It's a small native desktop app written in Rust, for Windows, Mac and Linux.
 
 ![Media Renamer 2.0 on Windows, with episodes matched and ready to rename](shots/windows-matched.jpg)
 
@@ -12,6 +12,7 @@ It's a small native desktop app written in Rust, for Windows and Mac.
 
 - **Windows:** download `MediaRenamer2.exe` and run it. There's nothing to install: it's a single program you can keep anywhere.
 - **Mac:** download `MediaRenamer2-mac.dmg`, open it, and drag **Media Renamer 2.0** into Applications. One app runs on both Apple-chip and Intel Macs, on macOS 11 or later.
+- **Linux (64-bit x86-64):** download `MediaRenamer2-linux-x86_64.tar.gz`, unpack it with `tar -xzf MediaRenamer2-linux-x86_64.tar.gz`, and run `./MediaRenamer2`. It needs a desktop session (X11 or Wayland). The file picker uses your desktop's file portal (`xdg-desktop-portal`), which most desktops include.
 
 **First launch:**
 - **Windows** may show a SmartScreen warning, because the program isn't code-signed. Click **More info**, then **Run anyway**.
@@ -56,6 +57,7 @@ Your keys are saved only in your own settings file, never in this repository:
 
 - **Windows:** `%APPDATA%\MediaRenamer2\config.json`
 - **Mac:** `~/Library/Application Support/MediaRenamer2/config.json`
+- **Linux:** `~/.config/MediaRenamer2/config.json`, or under `$XDG_CONFIG_HOME` if that's set
 
 On first run, settings from Media Renamer 1 are copied across if they exist. Never commit your `config.json` or paste your keys into an issue.
 
