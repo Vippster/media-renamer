@@ -2383,6 +2383,26 @@ fn main() -> eframe::Result {
             b.with_activate_ignoring_other_apps(false);
         }));
     }
+    // Some Intel Vulkan drivers crash at start (igvk64.dll), so Windows draws with DirectX 12, with GL as
+    // a fallback. Setting WGPU_BACKEND still picks the backend by hand.
+    #[cfg(windows)]
+    if eframe::wgpu::Backends::from_env().is_none() {
+        use eframe::egui_wgpu::{WgpuSetup, WgpuSetupCreateNew};
+        use eframe::wgpu;
+        let mut setup = WgpuSetupCreateNew::without_display_handle();
+        setup.instance_descriptor.backends = wgpu::Backends::DX12 | wgpu::Backends::GL;
+        setup.native_adapter_selector = Some(Arc::new(|adapters: &[wgpu::Adapter], surface: Option<&wgpu::Surface<'_>>| {
+            let usable: Vec<&wgpu::Adapter> =
+                adapters.iter().filter(|a| surface.is_none_or(|s| a.is_surface_supported(s))).collect();
+            usable
+                .iter()
+                .find(|a| a.get_info().backend == wgpu::Backend::Dx12)
+                .or_else(|| usable.first())
+                .map(|a| (*a).clone())
+                .ok_or_else(|| "No graphics adapter can draw this window.".to_string())
+        }));
+        opts.wgpu_options.wgpu_setup = WgpuSetup::CreateNew(setup);
+    }
     let result = eframe::run_native(APP_NAME, opts, Box::new(move |cc| Ok(Box::new(App::new(cc, shot, updated_from)))));
     // The launcher's start-up error box (resource 101, sub_401ed0); without a console the error would vanish.
     if let Err(e) = &result {
