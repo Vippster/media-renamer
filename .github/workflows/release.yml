@@ -1,6 +1,7 @@
 # Builds Media Renamer for Windows, Linux and Mac.
 # Runs only when a version tag (v2.0.1, v2.1.0, ...) is pushed, or from the "Run workflow" button,
-# so it doesn't use Actions minutes on every commit. A tag run also attaches the builds to that tag's release.
+# so it doesn't use Actions minutes on every commit. A tag run also makes that tag's release with the builds,
+# after checking the tag matches Cargo.toml and that the release doesn't exist yet.
 name: Release builds
 
 on:
@@ -17,8 +18,41 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Before spending build minutes: a tag must match Cargo.toml's version (the app reports that version,
+  # and the in-app updater compares it with the tag), and every version gets its own new release
+  # (CLAUDE.md), so a tag whose release already exists is refused.
+  check:
+    name: Check version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tag matches Cargo.toml, and its release doesn't exist yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REF_TYPE: ${{ github.ref_type }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          echo "Cargo.toml version: $VERSION"
+          if [ "$REF_TYPE" != "tag" ]; then
+            echo "Not a tag run: builds only, nothing is released."
+            exit 0
+          fi
+          if [ "$TAG" != "v$VERSION" ]; then
+            echo "::error::Tag $TAG doesn't match Cargo.toml's version $VERSION. Set version = \"${TAG#v}\" in Cargo.toml, commit, and tag that commit."
+            exit 1
+          fi
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "::error::Release $TAG already exists. Every update gets a new version and its own release: bump Cargo.toml and push a new tag."
+            exit 1
+          fi
+
   build:
     name: Build (${{ matrix.name }})
+    needs: check
     strategy:
       fail-fast: false
       matrix:
@@ -78,7 +112,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # Only for a tag: put all three builds on that tag's GitHub release, making the release if it doesn't exist yet.
+  # Only for a tag: make that tag's GitHub release with all three builds. Never adds to a release that already exists.
   release:
     name: Attach to release
     if: startsWith(github.ref, 'refs/tags/')
@@ -100,8 +134,15 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           ls -l out
+          # The in-app updater looks for exactly these names.
+          for f in MediaRenamer2.exe MediaRenamer2-mac.dmg MediaRenamer2-linux-x86_64.tar.gz; do
+            if [ ! -s "out/$f" ]; then
+              echo "::error::Missing build: $f"
+              exit 1
+            fi
+          done
           if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release upload "$TAG" out/* --clobber
-          else
-            gh release create "$TAG" out/* --title "Media Renamer ${TAG#v}" --generate-notes
+            echo "::error::Release $TAG already exists. Every update gets a new version and its own release: bump Cargo.toml and push a new tag."
+            exit 1
           fi
+          gh release create "$TAG" out/* --title "Media Renamer ${TAG#v}" --generate-notes
