@@ -100,7 +100,6 @@ impl Traits {
 const TVMAZE: &str = "https://api.tvmaze.com";
 const TMDB: &str = "https://api.themoviedb.org/3";
 const TVDB: &str = "https://api4.thetvdb.com/v4";
-const AGENT: &str = "MediaRenamer/2.0";
 
 fn cache_file(api: &Api, url: &str, query: &[(&str, &str)]) -> Option<PathBuf> {
     use std::hash::{Hash, Hasher};
@@ -123,7 +122,8 @@ fn get(api: &Api, url: &str, query: &[(&str, &str)], bearer: Option<&str>) -> Re
             }
         }
     }
-    let mut req = ureq::get(url).header("User-Agent", AGENT);
+    // The shared agent names Media Renamer and its version, and gives up after net::LOOKUP_TIMEOUT.
+    let mut req = crate::net::LOOKUPS.get(url);
     for (k, v) in query {
         req = req.query(*k, *v);
     }
@@ -372,11 +372,11 @@ fn tvdb_login(key: &str, pin: Option<&str>) -> Result<String, (u16, String)> {
     if let Some(pin) = pin {
         body["pin"] = Value::String(pin.to_string());
     }
-    let mut resp = ureq::post(&format!("{TVDB}/login"))
+    let mut resp = crate::net::LOOKUPS
+        .post(&format!("{TVDB}/login"))
         .config()
         .http_status_as_error(false)
         .build()
-        .header("User-Agent", AGENT)
         .header("Content-Type", "application/json")
         .send(body.to_string())
         .map_err(|e| (0, format!("couldn't reach TheTVDB ({e})")))?;

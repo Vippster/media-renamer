@@ -3,9 +3,11 @@ mod config;
 mod icons;
 mod library;
 mod names;
+mod net;
 mod sources;
 mod theme;
 mod transfer;
+mod update;
 
 use config::{Batch, Config, Op, Preset};
 use eframe::egui::{self, pos2, vec2, Color32, FontId, Id, Rect, Sense, Stroke, StrokeKind, UiBuilder};
@@ -15,7 +17,10 @@ use names::Kind;
 use sources::{Api, Episode, Movie, Source};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
+use std::time::{Duration, Instant};
 use theme::Palette;
 
 const APP_NAME: &str = "Media Renamer 2.0";
@@ -98,6 +103,32 @@ enum Msg {
     Search(Result<SearchTab, String>),
     Progress(String),
     Renamed(Done),
+    /// The update check's answer; true when "Check for updates now" asked.
+    UpdateChecked(Result<update::Check, String>, bool),
+    /// Update download: bytes so far, size.
+    UpdateProgress(u64, u64),
+    UpdateDone(Result<update::Installed, String>),
+}
+
+/// Everything about updating Media Renamer itself.
+#[derive(Default)]
+struct Updates {
+    /// When the automatic check at start is due (None: done, off, or a screenshot run).
+    due: Option<Instant>,
+    checking: bool,
+    /// A newer release that can be installed.
+    available: Option<update::Release>,
+    /// The last check's result, for Preferences › Updates.
+    note: String,
+    /// The update window is open.
+    open: bool,
+    /// Downloading: (bytes so far, size).
+    downloading: Option<(u64, u64)>,
+    cancel: Arc<AtomicBool>,
+    /// Why the last attempt failed, shown in the update window.
+    error: Option<String>,
+    /// The new version was saved rather than installed: what to do with it, and where it is.
+    saved: Option<(String, PathBuf)>,
 }
 
 /// One file to rename / move / copy.
@@ -164,6 +195,7 @@ struct App {
     rx: Receiver<Msg>,
     shot: Option<(PathBuf, u32)>,
     plan: Option<Plan>,
+    updates: Updates,
 }
 
 fn ext_of(f: &Path) -> String {
@@ -219,7 +251,7 @@ fn decode_ico(b: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
 }
 
 impl App {
-    fn new(cc: &eframe::CreationContext, shot: Option<PathBuf>) -> Self {
+    fn new(cc: &eframe::CreationContext, shot: Option<PathBuf>, updated_from: Option<String>) -> Self {
         let first_run = !config::home().join("config.json").exists();
         let cfg = Config::load();
         let imported = first_run && cfg != Config::default();
@@ -232,9 +264,16 @@ impl App {
             cc.egui_ctx.load_texture("logo", egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba), egui::TextureOptions::LINEAR)
         });
         let (tx, rx) = channel();
+        // Screenshot runs stay offline and look the same every time.
+        let updates = Updates { due: (cfg.check_updates && shot.is_none()).then(|| Instant::now() + Duration::from_secs(3)), ..Default::default() };
+        if shot.is_none() {
+            update::clean_up_later();
+        }
         Self {
             prefs: cfg.clone(),
-            status: if imported {
+            status: if let Some(from) = updated_from.filter(|f| f.as_str() != update::current()) {
+                format!("Media Renamer is updated from {from} to {}. Your settings and history are kept.", update::current())
+            } else if imported {
                 "Settings taken over from Media Renamer. Drop files on Original Files, then press Match.".into()
             } else {
                 "Drop files or folders on Original Files, then press Match.".into()
@@ -263,6 +302,7 @@ impl App {
             rx,
             shot: shot.map(|p| (p, 0)),
             plan: None,
+            updates,
         }
     }
 
@@ -500,7 +540,9 @@ impl App {
         if !ops.is_empty() {
             let (id, time) = config::now_text();
             self.history.push(Batch { id, time, ops });
-            config::save_history(&self.history);
+            if let Err(e) = config::save_history(&self.history) {
+                self.status += &format!(" Couldn't save the rename history (Undo works until you close Media Renamer): {e}");
+            }
         }
     }
 
@@ -716,8 +758,10 @@ impl App {
                 }
             }
         }
-        config::save_history(&self.history);
         self.status = format!("Restored {n} of {} operation(s) from {}.", batch.ops.len(), batch.time);
+        if let Err(e) = config::save_history(&self.history) {
+            self.status += &format!(" Couldn't save the rename history: {e}");
+        }
     }
 
     fn align(&mut self, files: bool, up: bool) {
@@ -1081,12 +1125,12 @@ impl App {
         let strip_rect = Rect::from_min_size(res.left_top() + vec2(12.0, 28.0), vec2(res.width() - 24.0, 28.0));
         let mut strip = ui.new_child(UiBuilder::new().max_rect(strip_rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
         let mut close = None;
-        if tab_button(&mut strip, &p, Icon::Find, "History", self.tab == 0).clicked() {
+        if tab_button(&mut strip, &p, Some(Icon::Find), "History", self.tab == 0).clicked() {
             self.tab = 0;
         }
         for (i, t) in self.tabs.iter().enumerate() {
             let label = format!("{} ({})", t.title, t.source.label());
-            if tab_button(&mut strip, &p, if t.source.is_movie() { Icon::Movie } else { Icon::Episodes }, &label, self.tab == i + 1).clicked() {
+            if tab_button(&mut strip, &p, Some(if t.source.is_movie() { Icon::Movie } else { Icon::Episodes }), &label, self.tab == i + 1).clicked() {
                 self.tab = i + 1;
             }
             if strip.small_button("✖").on_hover_text("Close tab").clicked() {
@@ -1162,7 +1206,225 @@ impl App {
         }
     }
 
-    /// Media Renamer 1's Preferences: TV Format, Movie Format, Databases, Matching & Output, Appearance.
+    // ---- updating Media Renamer itself ------------------------------------------
+
+    fn check_for_update(&mut self, ctx: &egui::Context, manual: bool) {
+        if self.updates.checking || self.updates.downloading.is_some() {
+            return;
+        }
+        self.updates.checking = true;
+        if manual {
+            self.updates.note = "Checking GitHub…".into();
+        }
+        let (tx, ctx) = (self.tx.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(Msg::UpdateChecked(update::check(), manual));
+            ctx.request_repaint();
+        });
+    }
+
+    fn update_checked(&mut self, r: Result<update::Check, String>, manual: bool) {
+        let u = &mut self.updates;
+        u.checking = false;
+        let current = update::current();
+        match r {
+            Ok(update::Check::Available(rel)) => {
+                u.note = format!("Media Renamer {} is available (you have {current}). Use the Update button at the bottom of the sidebar.", rel.version);
+                if u.available.as_ref().is_none_or(|a| a.version != rel.version) {
+                    u.error = None;
+                    u.saved = None;
+                }
+                u.available = Some(rel);
+            }
+            Ok(update::Check::UpToDate { .. }) => {
+                u.note = format!("You're up to date ({current}).");
+                u.available = None;
+            }
+            // Without internet, an automatic check shows nothing; the note is there in Preferences › Updates.
+            Err(e) => u.note = format!("Couldn't check: {e}. You have {current}."),
+        }
+        if manual {
+            self.status = self.updates.note.clone();
+        }
+    }
+
+    fn start_update(&mut self, ctx: &egui::Context) {
+        let Some(rel) = self.updates.available.clone() else { return };
+        if self.busy || self.plan.is_some() || self.updates.downloading.is_some() {
+            return;
+        }
+        let u = &mut self.updates;
+        u.error = None;
+        u.cancel.store(false, Ordering::Relaxed);
+        u.downloading = Some((0, rel.asset.size));
+        let (tx, ctx, cancel) = (self.tx.clone(), ctx.clone(), u.cancel.clone());
+        std::thread::spawn(move || {
+            let res = update::install(
+                &rel,
+                &mut |got, total| {
+                    let _ = tx.send(Msg::UpdateProgress(got, total));
+                    ctx.request_repaint();
+                },
+                &cancel,
+            );
+            let _ = tx.send(Msg::UpdateDone(res));
+            ctx.request_repaint();
+        });
+    }
+
+    fn update_done(&mut self, ctx: &egui::Context, r: Result<update::Installed, String>) {
+        let version = self.updates.available.as_ref().map(|a| a.version.clone()).unwrap_or_default();
+        self.updates.downloading = None;
+        match r {
+            Ok(update::Installed::Restart(exe)) => {
+                let mut cmd = std::process::Command::new(&exe);
+                cmd.arg("--updated-from").arg(update::current());
+                if let Some(dir) = exe.parent() {
+                    cmd.current_dir(dir);
+                }
+                match cmd.spawn() {
+                    Ok(_) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                    Err(e) => {
+                        self.updates.open = false;
+                        self.updates.available = None;
+                        self.status = format!("Media Renamer {version} is installed, but it couldn't be started ({e}). Close this window and open Media Renamer again.");
+                    }
+                }
+            }
+            Ok(update::Installed::Saved(path, text)) => {
+                self.status = text.clone();
+                self.updates.saved = Some((text, path));
+            }
+            Err(e) if e == "Cancelled." => self.status = "Update cancelled.".into(),
+            Err(e) => {
+                self.status = format!("The update didn't work: {e}");
+                self.updates.error = Some(e);
+            }
+        }
+    }
+
+    /// Bottom of the sidebar: the Update button when there is one, and the version.
+    fn sidebar_version(&mut self, ui: &mut egui::Ui, r: Rect) {
+        let p = self.pal;
+        let label = Rect::from_min_max(pos2(r.left() + 4.0, r.bottom() - 28.0), pos2(r.right() - 4.0, r.bottom() - 8.0));
+        let resp = ui.interact(label, Id::unique("sidebar-version"), Sense::click()).on_hover_text(format!("Media Renamer {}. Click for updates.", update::current()));
+        let text = format!("Version {}", update::current());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, &text));
+        let color = if resp.hovered() { p.ink } else { p.muted };
+        ui.painter().text(label.center(), egui::Align2::CENTER_CENTER, &text, FontId::proportional(11.5), color);
+        if resp.clicked() {
+            self.open_prefs(6);
+        }
+        let Some(rel) = &self.updates.available else { return };
+        let b = Rect::from_min_max(pos2(r.left() + 8.0, label.top() - 50.0), pos2(r.right() - 8.0, label.top() - 4.0));
+        let resp = ui.interact(b, Id::unique("sidebar-update"), Sense::click());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Update to {}", rel.version)));
+        let (top, bottom) = if resp.hovered() { (p.accent_top, p.accent_top) } else { (p.accent_top, p.accent_dark) };
+        theme::gradient(ui.painter(), b, 6.0, top, bottom);
+        let (line1, line2) = match self.updates.downloading {
+            Some((got, total)) => ("Downloading".to_string(), format!("{}%", got * 100 / total.max(1))),
+            None => ("⬆ Update".to_string(), format!("to {}", rel.version)),
+        };
+        ui.painter().text(b.center() - vec2(0.0, 9.0), egui::Align2::CENTER_CENTER, line1, FontId::proportional(13.5), Color32::WHITE);
+        ui.painter().text(b.center() + vec2(0.0, 10.0), egui::Align2::CENTER_CENTER, line2, FontId::proportional(12.0), Color32::WHITE);
+        let resp = resp.on_hover_text(format!("Media Renamer {} is out (you have {}). Click to see what's new and update.", rel.version, update::current()));
+        if resp.clicked() {
+            self.updates.open = true;
+        }
+    }
+
+    /// The update window: what's new, then download and install, with progress and Cancel.
+    fn update_window(&mut self, ctx: &egui::Context) {
+        let Some(rel) = self.updates.available.clone() else {
+            self.updates.open = false;
+            return;
+        };
+        let p = self.pal;
+        let blocked = self.busy || self.plan.is_some();
+        let (mut close, mut go, mut cancel, mut reveal) = (false, false, false, None);
+        let u = &self.updates;
+        egui::Modal::new(Id::unique("update-window")).show(ctx, |ui| {
+            ui.set_width(540.0);
+            ui.heading(format!("Update to Media Renamer {}", rel.version));
+            ui.label(
+                egui::RichText::new(format!("You have {}. The download is {} from GitHub.", update::current(), transfer::size_text(rel.asset.size)))
+                    .color(p.muted),
+            );
+            ui.add_space(8.0);
+            if !rel.notes.trim().is_empty() {
+                ui.label(egui::RichText::new("What's new").strong());
+                egui::Frame::new().fill(p.field).stroke(Stroke::new(1.0, p.line)).corner_radius(4.0).inner_margin(8.0).show(ui, |ui| {
+                    egui::ScrollArea::vertical().max_height(220.0).auto_shrink([false, true]).show(ui, |ui| {
+                        ui.label(rel.notes.trim());
+                    });
+                });
+            }
+            ui.hyperlink_to("Release page on GitHub", &rel.page);
+            ui.add_space(8.0);
+            if let Some((text, path)) = &u.saved {
+                ui.label(egui::RichText::new("✔ Downloaded and checked").strong().color(p.accent));
+                ui.label(egui::RichText::new(text).color(p.ink));
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui.add(egui::Button::new("Show the file").min_size(vec2(120.0, 30.0))).clicked() {
+                        reveal = Some(path.clone());
+                    }
+                    if ui.add(egui::Button::new("Close").min_size(vec2(100.0, 30.0))).clicked() {
+                        close = true;
+                    }
+                });
+                return;
+            }
+            let how = if cfg!(target_os = "macos") {
+                "The new version goes to your Downloads folder and opens. Then drag it into Applications and choose Replace."
+            } else {
+                "Media Renamer downloads it, checks it, then closes and opens again as the new version. Your settings, presets and rename history are kept."
+            };
+            ui.label(egui::RichText::new(how).color(p.muted));
+            ui.add_space(8.0);
+            if let Some((got, total)) = u.downloading {
+                let f = got as f32 / total.max(1) as f32;
+                ui.add(egui::ProgressBar::new(f).text(format!("Downloading… {:.0}%  ({} of {})", f * 100.0, transfer::size_text(got), transfer::size_text(total))));
+                ui.add_space(6.0);
+                if ui.add(egui::Button::new("Cancel").min_size(vec2(100.0, 30.0))).clicked() {
+                    cancel = true;
+                }
+                return;
+            }
+            if let Some(e) = &u.error {
+                ui.label(egui::RichText::new(format!("⚠ {e}")).color(p.red));
+                ui.add_space(4.0);
+            }
+            if blocked {
+                ui.label(egui::RichText::new("Finish the current lookup or rename first.").color(p.amber));
+                ui.add_space(4.0);
+            }
+            ui.horizontal(|ui| {
+                let label = if u.error.is_some() { "Try again" } else { "Update" };
+                if ui.add_enabled(!blocked, egui::Button::new(egui::RichText::new(format!("⬆ {label}")).strong()).min_size(vec2(130.0, 30.0))).clicked() {
+                    go = true;
+                }
+                if ui.add(egui::Button::new("Not now").min_size(vec2(100.0, 30.0))).clicked() {
+                    close = true;
+                }
+            });
+        });
+        if go {
+            self.start_update(ctx);
+        }
+        if cancel {
+            self.updates.cancel.store(true, Ordering::Relaxed);
+        }
+        if let Some(path) = reveal {
+            reveal_file(&path);
+        }
+        if close {
+            self.updates.open = false;
+        }
+    }
+
+    /// Media Renamer 1's Preferences: TV Format, Movie Format, Databases, Matching & Output, Appearance,
+    /// plus Library and Updates.
     fn preferences_panel(&mut self, ui: &mut egui::Ui) {
         let p = self.pal;
         let full = ui.available_rect_before_wrap();
@@ -1177,23 +1439,36 @@ impl App {
             (Icon::Match, "Matching & Output"),
             (Icon::Folder, "Library"),
             (Icon::Gear, "Appearance"),
+            (Icon::Fetch, "Updates"),
         ];
+        // In a narrow window the tabs drop their icons, so all seven still fit.
+        let gap = strip.spacing().item_spacing.x;
+        let natural: f32 = tabs.iter().map(|(_, l)| strip.painter().layout_no_wrap(l.to_string(), FontId::proportional(13.0), p.ink).size().x + 38.0 + gap).sum();
+        let with_icons = natural <= strip_rect.width();
         for (i, (icon, label)) in tabs.iter().enumerate() {
-            if tab_button(&mut strip, &p, *icon, label, self.prefs_tab == i).clicked() {
+            if tab_button(&mut strip, &p, with_icons.then_some(*icon), label, self.prefs_tab == i).clicked() {
                 self.prefs_tab = i;
             }
         }
         let body = Rect::from_min_max(full.left_top() + vec2(12.0, 46.0), full.right_bottom() - vec2(12.0, 54.0));
         theme::well(ui.painter(), body, 4.0, p.card, p.line);
         let mut inner = ui.new_child(UiBuilder::new().max_rect(body.shrink(14.0)));
+        let mut asked = UpdateAsk::default();
         egui::ScrollArea::vertical().id_salt("prefs").auto_shrink(false).show(&mut inner, |ui| match self.prefs_tab {
             0 => format_editor(ui, &p, Kind::Episode, &mut self.prefs.tv_format),
             1 => format_editor(ui, &p, Kind::Movie, &mut self.prefs.movie_format),
             2 => databases_tab(ui, &p, &mut self.prefs),
             3 => matching_tab(ui, &p, &mut self.prefs),
             4 => library_tab(ui, &p, &mut self.prefs),
-            _ => appearance_tab(ui, &mut self.prefs),
+            5 => appearance_tab(ui, &mut self.prefs),
+            _ => asked = updates_tab(ui, &p, &mut self.prefs, &self.updates),
         });
+        if asked.check {
+            self.check_for_update(ui.ctx(), true);
+        }
+        if asked.open {
+            self.updates.open = true;
+        }
 
         let bar = Rect::from_min_max(pos2(full.left() + 12.0, full.bottom() - 46.0), full.right_bottom() - vec2(12.0, 8.0));
         let mut b = ui.new_child(UiBuilder::new().max_rect(bar).layout(egui::Layout::right_to_left(egui::Align::Center)));
@@ -1255,14 +1530,17 @@ fn menu_item(ui: &mut egui::Ui, p: &Palette, icon: Icon, text: &str, enabled: bo
     resp.clicked()
 }
 
-fn tab_button(ui: &mut egui::Ui, p: &Palette, icon: Icon, label: &str, active: bool) -> egui::Response {
+fn tab_button(ui: &mut egui::Ui, p: &Palette, icon: Option<Icon>, label: &str, active: bool) -> egui::Response {
     let galley = ui.painter().layout_no_wrap(label.to_string(), FontId::proportional(13.0), p.ink);
-    let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 38.0, 28.0), Sense::click());
+    let text_x = if icon.is_some() { 30.0 } else { 10.0 };
+    let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + text_x + 8.0, 28.0), Sense::click());
     let (top, bottom) = if active { (p.hot_top, p.card) } else if resp.hovered() { (p.btn_top, p.btn_bottom) } else { (p.panel, p.bg) };
     theme::gradient(ui.painter(), rect, 4.0, top, bottom);
     ui.painter().rect_stroke(rect, 4.0, Stroke::new(1.0, if active { p.accent } else { p.line }), StrokeKind::Inside);
-    icons::draw(ui.painter(), icon, Rect::from_min_size(rect.left_top() + vec2(8.0, 6.0), vec2(16.0, 16.0)));
-    ui.painter().galley(pos2(rect.left() + 30.0, rect.center().y - galley.size().y / 2.0), galley, if active { p.ink } else { p.muted });
+    if let Some(icon) = icon {
+        icons::draw(ui.painter(), icon, Rect::from_min_size(rect.left_top() + vec2(8.0, 6.0), vec2(16.0, 16.0)));
+    }
+    ui.painter().galley(pos2(rect.left() + text_x, rect.center().y - galley.size().y / 2.0), galley, if active { p.ink } else { p.muted });
     resp
 }
 
@@ -1593,6 +1871,69 @@ fn appearance_tab(ui: &mut egui::Ui, c: &mut Config) {
     });
 }
 
+/// What Preferences › Updates asked for.
+#[derive(Default)]
+struct UpdateAsk {
+    check: bool,
+    open: bool,
+}
+
+fn updates_tab(ui: &mut egui::Ui, p: &Palette, c: &mut Config, u: &Updates) -> UpdateAsk {
+    let mut ask = UpdateAsk::default();
+    ui.heading("Updates");
+    ui.label(egui::RichText::new(format!("Media Renamer {}", update::current())).size(20.0).strong());
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        if ui.add_enabled(!u.checking && u.downloading.is_none(), egui::Button::new("Check for updates now")).clicked() {
+            ask.check = true;
+        }
+        if u.checking {
+            ui.spinner();
+        }
+        ui.label(egui::RichText::new(&u.note).color(p.muted));
+    });
+    if let Some(r) = &u.available {
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(format!("Version {} is available.", r.version)).color(p.accent).strong());
+            if ui.button("Update…").clicked() {
+                ask.open = true;
+            }
+            ui.hyperlink_to("What's new", &r.page);
+        });
+    }
+    ui.add_space(14.0);
+    ui.checkbox(&mut c.check_updates, "Check for updates when Media Renamer starts");
+    ui.label(
+        egui::RichText::new(
+            "A few seconds after starting, Media Renamer asks GitHub for the newest release. Nothing is downloaded until you press Update, \
+             and nothing is shown when there's no internet. Press Save to keep this setting.",
+        )
+        .color(p.muted),
+    );
+    ui.add_space(8.0);
+    let how = if cfg!(target_os = "macos") {
+        "On a Mac, Update downloads the new version's disk image to your Downloads folder and opens it; drag the app into Applications and choose Replace."
+    } else {
+        "Update downloads only this computer's build from this project's GitHub releases, checks it against the checksum GitHub publishes, \
+         puts it in place of this copy and starts it again."
+    };
+    ui.label(egui::RichText::new(how).color(p.muted));
+    ui.add_space(8.0);
+    ui.hyperlink_to("All releases on GitHub", format!("https://github.com/{}/releases", update::REPO));
+    ask
+}
+
+/// Shows a file in Explorer / Finder / the file manager.
+fn reveal_file(path: &Path) {
+    #[cfg(windows)]
+    let _ = std::process::Command::new("explorer").arg(format!("/select,{}", path.display())).spawn();
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("open").arg("-R").arg(path).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let _ = std::process::Command::new("xdg-open").arg(path.parent().unwrap_or(Path::new("."))).spawn();
+}
+
 // ---- file actions --------------------------------------------------------------
 
 fn verb(action: &str) -> &'static str {
@@ -1774,10 +2115,14 @@ impl eframe::App for App {
         let ctx = &ui.ctx().clone();
         let p = self.pal;
         while let Ok(m) = self.rx.try_recv() {
-            if !matches!(m, Msg::Progress(_)) {
+            // Only a finished lookup or rename ends "busy"; update messages come and go beside them.
+            if matches!(m, Msg::Names(..) | Msg::Search(_) | Msg::Renamed(_)) {
                 self.busy = false;
             }
             match m {
+                Msg::UpdateChecked(r, manual) => self.update_checked(r, manual),
+                Msg::UpdateProgress(got, total) => self.updates.downloading = Some((got, total)),
+                Msg::UpdateDone(r) => self.update_done(ctx, r),
                 Msg::Progress(s) => self.status = s,
                 Msg::Renamed(d) => self.finish_rename(d),
                 Msg::Names(files, names, s) => {
@@ -1795,6 +2140,14 @@ impl eframe::App for App {
                     self.tab = self.tabs.len();
                 }
                 Msg::Search(Err(e)) => self.status = e,
+            }
+        }
+        if let Some(due) = self.updates.due {
+            if Instant::now() >= due {
+                self.updates.due = None;
+                self.check_for_update(ctx, false);
+            } else {
+                ctx.request_repaint_after(due - Instant::now());
             }
         }
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.clone()).iter().map(|f| f.path().to_path_buf()).collect();
@@ -1846,6 +2199,7 @@ impl eframe::App for App {
                 }
                 y += 96.0;
             }
+            self.sidebar_version(ui, r);
         });
 
         egui::Panel::bottom("status").exact_size(30.0).frame(egui::Frame::NONE).show(ui, |ui| {
@@ -1894,6 +2248,10 @@ impl eframe::App for App {
 
         if self.plan.is_some() {
             self.plan_window(ctx);
+        }
+
+        if self.updates.open {
+            self.update_window(ctx);
         }
 
         if self.preset_open {
@@ -1992,6 +2350,8 @@ fn decode_png(bytes: &[u8]) -> Option<egui::IconData> {
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().collect();
     let shot = args.iter().position(|a| a == "--screenshot").and_then(|i| args.get(i + 1)).map(PathBuf::from);
+    // Set by the version this one replaced, so the status bar can say the update worked.
+    let updated_from = args.iter().position(|a| a == "--updated-from").and_then(|i| args.get(i + 1)).cloned();
     let mut vp = egui::ViewportBuilder::default().with_inner_size([1120.0, 700.0]).with_min_inner_size([860.0, 520.0]).with_title(APP_NAME);
     // On a Mac the Dock shows the app's own layered icon (light, dark, clear, tinted); an empty
     // icon here stops the window library from painting a fixed picture over it.
@@ -2023,7 +2383,7 @@ fn main() -> eframe::Result {
             b.with_activate_ignoring_other_apps(false);
         }));
     }
-    let result = eframe::run_native(APP_NAME, opts, Box::new(move |cc| Ok(Box::new(App::new(cc, shot)))));
+    let result = eframe::run_native(APP_NAME, opts, Box::new(move |cc| Ok(Box::new(App::new(cc, shot, updated_from)))));
     // The launcher's start-up error box (resource 101, sub_401ed0); without a console the error would vanish.
     if let Err(e) = &result {
         rfd::MessageDialog::new()

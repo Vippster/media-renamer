@@ -1,7 +1,8 @@
 // Settings and rename history, in the same shape as Media Renamer 1's config.json / history.json.
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
 pub struct Preset {
@@ -39,6 +40,8 @@ pub struct Config {
     pub library_folders: BTreeMap<String, String>,
     /// Episodes go into "Show/Season 01/".
     pub library_season_folders: bool,
+    /// Ask GitHub for a newer Media Renamer a few seconds after it starts (nothing downloads until Update is pressed).
+    pub check_updates: bool,
 }
 
 impl Default for Config {
@@ -65,6 +68,7 @@ impl Default for Config {
             library_sort: false,
             library_folders: BTreeMap::new(),
             library_season_folders: true,
+            check_updates: true,
         }
     }
 }
@@ -109,11 +113,7 @@ impl Config {
     }
 
     pub fn save(&self) -> Result<(), String> {
-        let p = Self::path();
-        std::fs::create_dir_all(home()).map_err(|e| e.to_string())?;
-        let tmp = p.with_extension("tmp");
-        std::fs::write(&tmp, serde_json::to_string_pretty(self).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-        std::fs::rename(tmp, p).map_err(|e| e.to_string())
+        write_atomic(&Self::path(), &serde_json::to_string_pretty(self).map_err(|e| e.to_string())?)
     }
 
     pub fn api(&self) -> crate::sources::Api {
@@ -158,17 +158,53 @@ pub struct Batch {
     pub ops: Vec<Op>,
 }
 
+/// Writes a settings file so that a crash, power cut or full disk never leaves it half written: the text goes
+/// into a .tmp file beside it first, which then replaces the old file in one step.
+fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let tmp = path.with_extension("tmp");
+    let res = (|| {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(text.as_bytes())?;
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&tmp, path)
+    })();
+    if res.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    res.map_err(|e| e.to_string())
+}
+
 fn history_path() -> PathBuf {
     home().join("history.json")
 }
 
 pub fn load_history() -> Vec<Batch> {
-    std::fs::read_to_string(history_path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    load_history_from(&history_path())
 }
 
-pub fn save_history(h: &[Batch]) {
-    let _ = std::fs::create_dir_all(home());
-    let _ = std::fs::write(history_path(), serde_json::to_string_pretty(h).unwrap_or_default());
+/// The rename history (what Undo uses). A file that can't be read is kept as history.json.bad, so the next
+/// save doesn't replace the only copy.
+fn load_history_from(path: &Path) -> Vec<Batch> {
+    let Ok(text) = std::fs::read_to_string(path) else { return vec![] };
+    match serde_json::from_str(&text) {
+        Ok(h) => h,
+        Err(_) => {
+            let _ = std::fs::copy(path, path.with_extension("json.bad"));
+            vec![]
+        }
+    }
+}
+
+pub fn save_history(h: &[Batch]) -> Result<(), String> {
+    save_history_to(&history_path(), h)
+}
+
+fn save_history_to(path: &Path, h: &[Batch]) -> Result<(), String> {
+    write_atomic(path, &serde_json::to_string_pretty(h).map_err(|e| e.to_string())?)
 }
 
 /// "YYYY-MM-DD HH:MM:SS" in UTC (no time-zone database here).
@@ -200,6 +236,62 @@ mod tests {
         assert_eq!(c.movie_format, "{n} ({y})");
         assert_eq!(c.tv_order(), vec![crate::sources::Source::TmdbTv, crate::sources::Source::TvMaze]);
         assert_eq!((c.action.as_str(), c.auto_threshold, c.cache_days), ("copy", 0.9, 7));
+    }
+
+    /// A settings file from 2.0.0 has no check_updates: update checks are on for it.
+    #[test]
+    fn reads_2_0_0_config() {
+        let old = r#"{"tv_format":"{n} - {s00e00} - {t}","action":"move","library_sort":true,"library_folders":{"tv":"Z:\\TV"},"library_season_folders":true}"#;
+        let c: Config = serde_json::from_str(old).unwrap();
+        assert!(c.check_updates);
+        assert!(c.library_sort);
+        let off: Config = serde_json::from_str(r#"{"check_updates":false}"#).unwrap();
+        assert!(!off.check_updates);
+    }
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("mr2-cfg-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn batch(id: u64) -> Batch {
+        Batch { id, time: "t".into(), ops: vec![Op { src: format!("a{id}"), dst: format!("b{id}"), action: "move".into() }] }
+    }
+
+    #[test]
+    fn history_saves_replace_the_file_whole() {
+        let d = tmp("hist");
+        let p = d.join("history.json");
+        save_history_to(&p, &[batch(1)]).unwrap();
+        save_history_to(&p, &[batch(1), batch(2)]).unwrap();
+        let back = load_history_from(&p);
+        assert_eq!(back.iter().map(|b| b.id).collect::<Vec<_>>(), vec![1, 2]);
+        assert!(!d.join("history.tmp").exists(), "no .tmp left behind");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn unreadable_history_is_kept_aside() {
+        let d = tmp("bad");
+        let p = d.join("history.json");
+        std::fs::write(&p, "[{\"id\": 1, \"ti").unwrap(); // cut off half way, as an old non-atomic save could leave it
+        assert!(load_history_from(&p).is_empty());
+        assert_eq!(std::fs::read_to_string(d.join("history.json.bad")).unwrap(), "[{\"id\": 1, \"ti");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn failed_save_leaves_the_old_file() {
+        let d = tmp("fail");
+        let p = d.join("history.json");
+        save_history_to(&p, &[batch(1)]).unwrap();
+        // A folder where the .tmp file should go makes the write fail before anything is replaced.
+        std::fs::create_dir(d.join("history.tmp")).unwrap();
+        assert!(save_history_to(&p, &[batch(1), batch(2)]).is_err());
+        assert_eq!(load_history_from(&p).len(), 1);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
