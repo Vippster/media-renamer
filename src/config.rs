@@ -98,8 +98,23 @@ impl Config {
 
     /// Our own settings; on the first run, Media Renamer 1's settings (same keys) are taken over.
     pub fn load() -> Self {
-        let read = |p: PathBuf| std::fs::read_to_string(p).ok().and_then(|t| serde_json::from_str::<Config>(&t).ok());
+        let read = |p: PathBuf| std::fs::read_to_string(p).ok().and_then(|t| Self::parse(&t).ok());
         read(Self::path()).or_else(Self::import_v1).unwrap_or_default()
+    }
+
+    /// A file saved by Notepad or PowerShell can start with a byte-order mark, which JSON doesn't allow.
+    fn parse(text: &str) -> Result<Self, String> {
+        serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())
+    }
+
+    /// Like load, but a config.json that exists and can't be read is an error instead of the defaults,
+    /// so the installer never saves defaults over someone's settings.
+    pub fn load_strict() -> Result<Self, String> {
+        match std::fs::read_to_string(Self::path()) {
+            Ok(t) => Self::parse(&t).map_err(|e| format!("config.json can't be read: {e}")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::import_v1().unwrap_or_default()),
+            Err(e) => Err(format!("config.json can't be read: {e}")),
+        }
     }
 
     pub fn import_v1() -> Option<Self> {
@@ -239,6 +254,13 @@ mod tests {
     }
 
     /// A settings file from 2.0.0 has no check_updates: update checks are on for it.
+    #[test]
+    fn reads_a_config_with_a_byte_order_mark() {
+        let c = Config::parse("\u{feff}{\"theme\":\"forest\"}").unwrap();
+        assert_eq!(c.theme, "forest");
+        assert!(Config::parse("{not json").is_err());
+    }
+
     #[test]
     fn reads_2_0_0_config() {
         let old = r#"{"tv_format":"{n} - {s00e00} - {t}","action":"move","library_sort":true,"library_folders":{"tv":"Z:\\TV"},"library_season_folders":true}"#;

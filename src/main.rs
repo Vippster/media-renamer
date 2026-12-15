@@ -4,6 +4,7 @@ mod icons;
 mod library;
 mod names;
 mod net;
+mod setup;
 mod sources;
 mod theme;
 mod transfer;
@@ -2349,6 +2350,10 @@ fn decode_png(bytes: &[u8]) -> Option<egui::IconData> {
 
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().collect();
+    // The Windows installer reading or filling in the settings: no window.
+    if let Some(code) = setup::run(&args) {
+        std::process::exit(code);
+    }
     let shot = args.iter().position(|a| a == "--screenshot").and_then(|i| args.get(i + 1)).map(PathBuf::from);
     // Set by the version this one replaced, so the status bar can say the update worked.
     let updated_from = args.iter().position(|a| a == "--updated-from").and_then(|i| args.get(i + 1)).cloned();

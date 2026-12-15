@@ -10,7 +10,9 @@ It's a small native desktop app written in Rust, for Windows, Mac and Linux.
 
 **[Download the latest release](https://github.com/Vippster/media-renamer/releases/latest)**
 
-- **Windows:** download `MediaRenamer2.exe` and run it. There's nothing to install: it's a single program you can keep anywhere.
+- **Windows:** download `MediaRenamer2-Setup.exe` and run it. Setup installs Media Renamer for you (no admin rights needed) and adds it to the Start menu. It also asks where your library folders are (Movies, Animated Movies, TV Shows and so on) and for your TheMovieDB and TheTVDB keys. Both are optional and can be set later in Preferences. Running Setup again over an installed copy shows your current folders and keys, and keeps the rest of your settings.
+
+  Prefer no installer? Download `MediaRenamer2.exe` instead. It's a single program you can keep anywhere.
 - **Mac:** download `MediaRenamer2-mac.dmg`, open it, and drag **Media Renamer 2.0** into Applications. One app runs on both Apple-chip and Intel Macs, on macOS 11 or later.
 - **Linux (64-bit x86-64):** download `MediaRenamer2-linux-x86_64.tar.gz`, unpack it with `tar -xzf MediaRenamer2-linux-x86_64.tar.gz`, and run `./MediaRenamer2`. It needs a desktop session (X11 or Wayland). The file picker uses your desktop's file portal (`xdg-desktop-portal`), which most desktops include.
 
@@ -93,7 +95,15 @@ You only need this if you want to change the code. Otherwise, use the [download]
 
    The program is `target\release\MediaRenamer2.exe`, with the app icon built in. It's a single exe, so you can copy it anywhere.
 
-4. *(Optional)* Install [MKVToolNix](https://mkvtoolnix.download/) so Media Renamer can write MKV titles. It looks for `mkvpropedit.exe` in the standard MKVToolNix install folder, then on your PATH.
+4. *(Optional)* To build the installer too, install [Inno Setup](https://jrsoftware.org/isdl.php) 6.7 or newer and run:
+
+   ```
+   powershell -ExecutionPolicy Bypass -File installer\build-setup.ps1
+   ```
+
+   It builds the program and puts `MediaRenamer2.exe` and `MediaRenamer2-Setup.exe` in `dist\`, using the version in `Cargo.toml`. The installer's pictures come from `installer\make-images.py`.
+
+5. *(Optional)* Install [MKVToolNix](https://mkvtoolnix.download/) so Media Renamer can write MKV titles. It looks for `mkvpropedit.exe` in the standard MKVToolNix install folder, then on your PATH.
 
 ## Building on a Mac
 

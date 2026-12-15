@@ -1,4 +1,4 @@
-# Builds Media Renamer for Windows, Linux and Mac.
+# Builds Media Renamer for Windows (the program and its installer), Linux and Mac.
 # Runs only when a version tag (v2.0.1, v2.1.0, ...) is pushed, or from the "Run workflow" button,
 # so it doesn't use Actions minutes on every commit. A tag run also makes that tag's release with the builds,
 # after checking the tag matches Cargo.toml and that the release doesn't exist yet.
@@ -82,6 +82,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libssl-dev
 
+      # The installer's dark wizard needs Inno Setup 6.7 or newer (the same version as installer/build-setup.ps1 is tested with).
+      - name: Install Inno Setup
+        if: matrix.name == 'windows'
+        run: choco install innosetup --version=6.7.3 --no-progress -y
+
       - name: Build (Windows)
         if: matrix.name == 'windows'
         shell: bash
@@ -89,6 +94,9 @@ jobs:
           cargo build --release --locked
           mkdir out
           cp target/release/MediaRenamer2.exe out/MediaRenamer2.exe
+          VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" //Q "//DAppVersion=$VERSION" installer/MediaRenamer2.iss
+          cp dist/MediaRenamer2-Setup.exe out/MediaRenamer2-Setup.exe
 
       - name: Build (Linux)
         if: matrix.name == 'linux'
@@ -112,7 +120,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # Only for a tag: make that tag's GitHub release with all three builds. Never adds to a release that already exists.
+  # Only for a tag: make that tag's GitHub release with all four files. Never adds to a release that already exists.
   release:
     name: Attach to release
     if: startsWith(github.ref, 'refs/tags/')
@@ -134,8 +142,8 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           ls -l out
-          # The in-app updater looks for exactly these names.
-          for f in MediaRenamer2.exe MediaRenamer2-mac.dmg MediaRenamer2-linux-x86_64.tar.gz; do
+          # The in-app updater looks for exactly these names (it updates the program itself, not the installer).
+          for f in MediaRenamer2.exe MediaRenamer2-Setup.exe MediaRenamer2-mac.dmg MediaRenamer2-linux-x86_64.tar.gz; do
             if [ ! -s "out/$f" ]; then
               echo "::error::Missing build: $f"
               exit 1
