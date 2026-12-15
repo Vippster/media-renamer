@@ -256,6 +256,10 @@ var
   V: String;
 begin
   Result := True;
+  { A silent install (an update from the app, or /SILENT) shows no pages and keeps the folders already set:
+    nothing to check, and no question may wait for an answer nobody can give (an offline NAS, say). }
+  if WizardSilent then
+    Exit;
   if CurPageID = FoldersPage.ID then
     for I := 0 to CategoryCount - 1 do
     begin
