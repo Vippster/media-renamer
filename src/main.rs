@@ -1292,6 +1292,8 @@ impl App {
                     }
                 }
             }
+            // Setup (from the new release) replaces the program once this window is closed, then starts it again.
+            Ok(update::Installed::Handoff) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Ok(update::Installed::Saved(path, text)) => {
                 self.status = text.clone();
                 self.updates.saved = Some((text, path));

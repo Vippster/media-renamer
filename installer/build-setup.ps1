@@ -2,7 +2,8 @@
 #   dist\MediaRenamer2.exe        the program on its own
 #   dist\MediaRenamer2-Setup.exe  the installer
 # Needs Rust and Inno Setup 6.7 or newer (https://jrsoftware.org/isdl.php).
-# Run from anywhere:  powershell -ExecutionPolicy Bypass -File installer\build-setup.ps1
+# Run from anywhere:  powershell -ExecutionPolicy Bypass -File installer\build-setup.ps1 [-Test]
+param([switch]$Test)   # -Test: a "Media Renamer TEST" setup with its own ID, for trying the installer
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 
@@ -25,9 +26,11 @@ try {
     New-Item -ItemType Directory -Force "$root\dist" | Out-Null
     Copy-Item "$root\target\release\MediaRenamer2.exe" "$root\dist\MediaRenamer2.exe" -Force
 
-    & $iscc /Q "/DAppVersion=$version" "$root\installer\MediaRenamer2.iss"
+    $defs = @("/DAppVersion=$version")
+    if ($Test) { $defs += '/DTestBuild' }
+    & $iscc /Q @defs "$root\installer\MediaRenamer2.iss"
     if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
-    Get-Item "$root\dist\MediaRenamer2.exe", "$root\dist\MediaRenamer2-Setup.exe" | Format-Table Name, Length, LastWriteTime
+    Get-ChildItem "$root\dist\MediaRenamer2*.exe" | Format-Table Name, Length, LastWriteTime
 } finally {
     Pop-Location
 }

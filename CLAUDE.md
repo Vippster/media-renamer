@@ -7,7 +7,7 @@
   - Z (2.0.0 → 2.0.1): fixes.
   - Y (2.0.1 → 2.1.0): new features.
   - X: big rebuilds.
-- Every new version also gets a Windows installer, `MediaRenamer2-Setup.exe`, built from the same code. Build it locally with `installer\build-setup.ps1`, which needs Inno Setup 6.7 or newer. The release workflow builds it too and attaches it with the other files. The setup's script is `installer\MediaRenamer2.iss`.
+- Every new version also gets a Windows installer, `MediaRenamer2-Setup.exe`, built from the same code. Build it locally with `installer\build-setup.ps1`, which needs Inno Setup 6.7 or newer. The release workflow builds it too and attaches it with the other files. The setup's script is `installer\MediaRenamer2.iss`. It installs into Program Files; an installed copy updates by downloading the release's `MediaRenamer2-Setup.exe` and running it with `/UPDATE`. `ISCC /DTestBuild` (or a test AppId) is for test installs, so they never touch Josh's real install.
 - The version lives in one place: `version` in `Cargo.toml`. The Windows exe details and the Mac app's Info.plist both read it from there.
 - To release:
   1. Bump `Cargo.toml`.

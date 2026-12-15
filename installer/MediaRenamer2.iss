@@ -2,8 +2,13 @@
 ; Build it with installer\build-setup.ps1, which builds the app first and passes the version from Cargo.toml:
 ;   ISCC.exe /DAppVersion=2.2.0 installer\MediaRenamer2.iss   ->  dist\MediaRenamer2-Setup.exe
 ;
-; Setup installs for the current user only (no admin prompt), in %LOCALAPPDATA%\Programs\Media Renamer,
-; so the app's own Update button can still replace its program file there.
+; Setup installs in Program Files (it asks for admin), for everyone on the computer. Settings stay per
+; person in %APPDATA%\MediaRenamer2: Setup reads and writes them as the person who started it, not as admin.
+; The app's Update button can't replace a program in Program Files, so an installed copy downloads the new
+; release's Setup and runs it with /UPDATE (see src/update.rs): Setup waits for the app to close, installs
+; without asking anything, and starts the new version.
+; An earlier per-user install (2.2.0 test builds went to %LOCALAPPDATA%\Programs) is removed, settings kept.
+; /CURRENTUSER still installs for one person without admin (used for testing).
 ; Besides installing, it asks where the library folders are and for API keys (both can be skipped) and
 ; hands the answers to the app (MediaRenamer2.exe --setup-apply), which merges them into its config.json.
 ; Installing over an existing copy fills the pages in from the current settings first (--setup-export).
@@ -12,10 +17,18 @@
   #error Pass the version: ISCC /DAppVersion=X.Y.Z (installer\build-setup.ps1 does this from Cargo.toml)
 #endif
 #define AppExe "MediaRenamer2.exe"
+; ISCC /DTestBuild makes a copy with its own ID and name, so testing it never touches a real install.
+#ifdef TestBuild
+  #define AppGuid "{6F1D3C52-8B7E-4F1A-9C3D-2E5B7A9D4C11}"
+  #define AppTitle "Media Renamer TEST"
+#else
+  #define AppGuid "{6F1D3C52-8B7E-4F1A-9C3D-2E5B7A9D4C10}"
+  #define AppTitle "Media Renamer"
+#endif
 
 [Setup]
-AppId={{6F1D3C52-8B7E-4F1A-9C3D-2E5B7A9D4C10}
-AppName=Media Renamer
+AppId={{#AppGuid}
+AppName={#AppTitle}
 AppVersion={#AppVersion}
 AppVerName=Media Renamer {#AppVersion}
 AppPublisher=Vippster
@@ -24,18 +37,23 @@ AppSupportURL=https://github.com/Vippster/media-renamer/issues
 AppUpdatesURL=https://github.com/Vippster/media-renamer/releases
 VersionInfoVersion={#AppVersion}
 VersionInfoDescription=Media Renamer {#AppVersion} Setup
-PrivilegesRequired=lowest
-DefaultDirName={autopf}\Media Renamer
+PrivilegesRequired=admin
+PrivilegesRequiredOverridesAllowed=commandline
+DefaultDirName={autopf}\{#AppTitle}
 DisableWelcomePage=no
 DisableProgramGroupPage=yes
 UsePreviousAppDir=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\dist
+#ifdef TestBuild
+OutputBaseFilename=MediaRenamer2-Setup-TEST
+#else
 OutputBaseFilename=MediaRenamer2-Setup
+#endif
 SetupIconFile=..\assets\icon.ico
 UninstallDisplayIcon={app}\{#AppExe}
-UninstallDisplayName=Media Renamer
+UninstallDisplayName={#AppTitle}
 Compression=lzma2/max
 SolidCompression=yes
 ; Windows can't close Media Renamer by itself (it ignores the shutdown messages), and closing it
@@ -60,11 +78,13 @@ Name: "desktopicon"; Description: "Put a Media Renamer shortcut on the desktop";
 Source: "..\target\release\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\Media Renamer"; Filename: "{app}\{#AppExe}"
-Name: "{autodesktop}\Media Renamer"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
+Name: "{autoprograms}\{#AppTitle}"; Filename: "{app}\{#AppExe}"
+Name: "{autodesktop}\{#AppTitle}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#AppExe}"; Description: "Start Media Renamer"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#AppExe}"; Description: "Start Media Renamer"; Flags: nowait postinstall skipifsilent runasoriginaluser
+; An update started from the app: start the new version again, as the person (never as admin).
+Filename: "{app}\{#AppExe}"; Parameters: "--updated-from ""{param:FROM|}"""; Flags: nowait runasoriginaluser; Check: IsAppUpdate
 
 [UninstallDelete]
 ; Left by the app's Update button while it swaps in a new version.
@@ -86,6 +106,17 @@ var
   CategoryLabels: array[0..5] of String;
   KeyIds: array[0..2] of String;
   SettingsRead: Boolean;
+
+{ /UPDATE: started by the app's Update button. }
+function IsAppUpdate: Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+    if CompareText(ParamStr(I), '/UPDATE') = 0 then
+      Result := True;
+end;
 
 { Value of "key=..." in the lines the app wrote with --setup-export. }
 function ExportedValue(Lines: TArrayOfString; Key: String): String;
@@ -113,7 +144,7 @@ begin
     ExtractTemporaryFile('{#AppExe}');
     Exe := ExpandConstant('{tmp}\{#AppExe}');
     OutFile := ExpandConstant('{tmp}\current-settings.txt');
-    if Exec(Exe, '--setup-export "' + OutFile + '"', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0)
+    if ExecAsOriginalUser(Exe, '--setup-export "' + OutFile + '"', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0)
        and LoadStringsFromFile(OutFile, Lines) then
     begin
       if GetArrayLength(Lines) > 0 then
@@ -254,6 +285,9 @@ var
   ChoicesFile: String;
   I, N, Code: Integer;
 begin
+  { An update asks nothing, so there's nothing to change. }
+  if IsAppUpdate then
+    Exit;
   SetArrayLength(Lines, CategoryCount + KeyCount + 1);
   N := 0;
   if SettingsRead then
@@ -277,7 +311,7 @@ begin
   if not SaveStringsToUTF8File(ChoicesFile, Lines, False) then
     Exit;
   { The app deletes the file once it has read it (it can hold API keys). }
-  if not Exec(ExpandConstant('{app}\{#AppExe}'), '--setup-apply "' + ChoicesFile + '"', '', SW_HIDE,
+  if not ExecAsOriginalUser(ExpandConstant('{app}\{#AppExe}'), '--setup-apply "' + ChoicesFile + '"', '', SW_HIDE,
               ewWaitUntilTerminated, Code) or (Code <> 0) then
     SuppressibleMsgBox('Media Renamer is installed, but its library folders and keys couldn''t be saved. ' +
                        'You can set them in Preferences.', mbInformation, MB_OK, IDOK);
@@ -291,8 +325,17 @@ begin
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Waited: Integer;
 begin
   Result := '';
+  { The app starts an update and then closes, which takes a moment. }
+  Waited := 0;
+  while IsAppUpdate and AppIsOpen and (Waited < 30) do
+  begin
+    Sleep(500);
+    Waited := Waited + 1;
+  end;
   while AppIsOpen do
   begin
     if WizardSilent then
@@ -310,8 +353,29 @@ begin
   end;
 end;
 
+{ Removes a per-user install of Media Renamer (as the 2.2.0 test builds made), keeping its settings, so
+  there is one copy and one entry in Installed apps. }
+procedure RemovePerUserCopy;
+var
+  Uninstaller: String;
+  Code: Integer;
+begin
+  if not IsAdminInstallMode then
+    Exit;
+  if RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#AppGuid}_is1',
+                         'UninstallString', Uninstaller) then
+  begin
+    Uninstaller := RemoveQuotes(Uninstaller);
+    Log('Removing the per-user copy: ' + Uninstaller);
+    if FileExists(Uninstaller) then
+      ExecAsOriginalUser(Uninstaller, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
+  if CurStep = ssInstall then
+    RemovePerUserCopy;
   if CurStep = ssPostInstall then
     ApplySettings;
 end;

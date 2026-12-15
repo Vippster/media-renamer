@@ -10,7 +10,7 @@ It's a small native desktop app written in Rust, for Windows, Mac and Linux.
 
 **[Download the latest release](https://github.com/Vippster/media-renamer/releases/latest)**
 
-- **Windows:** download `MediaRenamer2-Setup.exe` and run it. Setup installs Media Renamer for you (no admin rights needed) and adds it to the Start menu. It also asks where your library folders are (Movies, Animated Movies, TV Shows and so on) and for your TheMovieDB and TheTVDB keys. Both are optional and can be set later in Preferences. Running Setup again over an installed copy shows your current folders and keys, and keeps the rest of your settings.
+- **Windows:** download `MediaRenamer2-Setup.exe` and run it. Setup installs Media Renamer in Program Files (Windows asks for admin) and adds it to the Start menu. Your settings stay in your own folder. It also asks where your library folders are (Movies, Animated Movies, TV Shows and so on) and for your TheMovieDB and TheTVDB keys. Both are optional and can be set later in Preferences. Running Setup again over an installed copy shows your current folders and keys, and keeps the rest of your settings.
 
   Prefer no installer? Download `MediaRenamer2.exe` instead. It's a single program you can keep anywhere.
 - **Mac:** download `MediaRenamer2-mac.dmg`, open it, and drag **Media Renamer 2.0** into Applications. One app runs on both Apple-chip and Intel Macs, on macOS 11 or later.
@@ -49,7 +49,8 @@ From version 2.1.0, Media Renamer checks for a new version a few seconds after i
 
 - The version you have is at the bottom of the sidebar. Click it, or open **Preferences → Updates**, to check now or to turn the automatic check off.
 - When there's a new version, an **Update** button appears above it. It shows what's new, then downloads that version for your computer from this project's releases. It only uses the download if it matches the checksum GitHub publishes for it.
-- **Windows and Linux:** Media Renamer puts the new version in place of the old one and starts again. If it isn't allowed to write to its own folder, for example in Program Files, it saves the new version to your Downloads folder and tells you where.
+- **Windows, installed with Setup:** Media Renamer downloads the new version's Setup (checked the same way) and runs it. Windows asks for admin once, then Setup replaces the program without asking anything else and starts Media Renamer again.
+- **Windows (the single exe) and Linux:** Media Renamer puts the new version in place of the old one and starts again. If it isn't allowed to write to its own folder, it saves the new version to your Downloads folder and tells you where.
 - **Mac:** the new version's disk image is saved to Downloads and opened. Drag Media Renamer 2.0 into Applications and choose **Replace**.
 
 Your settings, presets and rename history are kept. If you have 2.0.0, download 2.1.0 once by hand. Updates after that come through the app.

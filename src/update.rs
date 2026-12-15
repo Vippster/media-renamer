@@ -2,6 +2,9 @@
 // newest release; when it's newer than this copy, download only this platform's build, only over https from
 // this repository's release downloads, keep it only if it matches the SHA-256 GitHub publishes for it, then
 // put it in place of the running program (Windows, Linux) or open it (Mac).
+// A copy installed by Setup in Program Files can't replace itself without admin rights, so it downloads the
+// release's Setup instead (checked the same way) and hands over to it: Windows asks for admin once, Setup
+// replaces the program and starts Media Renamer again.
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
@@ -18,6 +21,12 @@ pub const ASSET: &str = "MediaRenamer2.exe";
 pub const ASSET: &str = "MediaRenamer2-mac.dmg";
 #[cfg(all(unix, not(target_os = "macos")))]
 pub const ASSET: &str = "MediaRenamer2-linux-x86_64.tar.gz";
+
+/// The Windows installer on every release, used to update a copy that Setup installed.
+pub const INSTALLER: &str = "MediaRenamer2-Setup.exe";
+
+/// Setup's uninstaller sits beside a copy it installed.
+const UNINSTALLER: &str = "unins000.exe";
 
 /// What a new build is called beside the running program until it replaces it.
 const STAGED: &str = ".MediaRenamer2-update.new";
@@ -62,8 +71,12 @@ pub struct Release {
     pub notes: String,
     pub page: String,
     pub asset: Asset,
+    /// The Windows installer, when the release has one (from 2.2.0).
+    pub installer: Option<Asset>,
 }
 
+// One of these exists per update check, so its size doesn't matter.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq)]
 pub enum Check {
     UpToDate { latest: String },
@@ -82,25 +95,27 @@ pub fn evaluate(rel: &Value, current: &str, asset_name: &str) -> Result<Check, S
     if not_final || !is_newer(tag, current) {
         return Ok(Check::UpToDate { latest });
     }
-    let missing = || format!("Media Renamer {latest} is out, but its release has no usable {asset_name}");
-    let a = rel["assets"].as_array().into_iter().flatten().find(|a| a["name"].as_str() == Some(asset_name)).ok_or_else(missing)?;
-    let url = format!("https://github.com/{REPO}/releases/download/{tag}/{asset_name}");
-    let sha256 = a["digest"]
-        .as_str()
-        .and_then(|d| d.strip_prefix("sha256:"))
-        .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
-        .map(str::to_ascii_lowercase)
-        .ok_or_else(missing)?;
-    let size = a["size"].as_u64().filter(|&s| s > 0).ok_or_else(missing)?;
-    if a["browser_download_url"].as_str() != Some(url.as_str()) {
-        return Err(missing());
-    }
+    let asset = asset_of(rel, tag, asset_name).ok_or_else(|| format!("Media Renamer {latest} is out, but its release has no usable {asset_name}"))?;
+    let installer = if cfg!(windows) { asset_of(rel, tag, INSTALLER) } else { None };
     let page = rel["html_url"]
         .as_str()
         .filter(|u| u.starts_with(&format!("https://github.com/{REPO}/")))
         .map_or_else(|| format!("https://github.com/{REPO}/releases/tag/{tag}"), String::from);
     let notes: String = rel["body"].as_str().unwrap_or_default().chars().take(4000).collect();
-    Ok(Check::Available(Release { version: latest, notes, page, asset: Asset { name: asset_name.into(), url, size, sha256 } }))
+    Ok(Check::Available(Release { version: latest, notes, page, asset, installer }))
+}
+
+/// One file of the release, if it's exactly this repository's download for that tag with a known size and SHA-256.
+fn asset_of(rel: &Value, tag: &str, name: &str) -> Option<Asset> {
+    let a = rel["assets"].as_array()?.iter().find(|a| a["name"].as_str() == Some(name))?;
+    let url = format!("https://github.com/{REPO}/releases/download/{tag}/{name}");
+    let sha256 = a["digest"]
+        .as_str()
+        .and_then(|d| d.strip_prefix("sha256:"))
+        .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+        .map(str::to_ascii_lowercase)?;
+    let size = a["size"].as_u64().filter(|&s| s > 0)?;
+    (a["browser_download_url"].as_str() == Some(url.as_str())).then(|| Asset { name: name.into(), url, size, sha256 })
 }
 
 fn net_error(e: ureq::Error) -> String {
@@ -199,6 +214,8 @@ pub enum Installed {
     Restart(PathBuf),
     /// The new version was saved (and on a Mac, opened); the text says what to do with it.
     Saved(PathBuf, String),
+    /// Setup is running and takes it from here: close so it can replace the program.
+    Handoff,
 }
 
 /// The running program, as the path it was started from (people rename it, e.g. "Media Renamer 2.0.exe").
@@ -287,6 +304,12 @@ fn unpack_program(tgz: &Path, name: &str, dest: &Path) -> Result<(), String> {
     Err(format!("The download has no {name} in it."))
 }
 
+/// How the app starts Setup for an update: progress only, no questions (the settings are kept as they are),
+/// and Setup waits for this copy to close, then starts the new one.
+pub fn setup_args(from: &str) -> Vec<String> {
+    ["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/UPDATE"].iter().map(|s| s.to_string()).chain([format!("/FROM={from}")]).collect()
+}
+
 /// Downloads and checks `r`'s build, then puts it in place where this platform allows.
 pub fn install(r: &Release, progress: &mut dyn FnMut(u64, u64), cancel: &AtomicBool) -> Result<Installed, String> {
     install_for(&running_exe()?, r, progress, cancel)
@@ -309,6 +332,17 @@ pub fn install_for(exe: &Path, r: &Release, progress: &mut dyn FnMut(u64, u64), 
                 dmg.display()
             ),
         ));
+    }
+    // Installed by Setup in Program Files: let the new version's Setup do it (it asks for admin once).
+    #[cfg(windows)]
+    if let Some(i) = r.installer.as_ref().filter(|_| dir.join(UNINSTALLER).is_file() && !can_write(&dir)) {
+        let setup = std::env::temp_dir().join(format!("MediaRenamer2-Setup-{}.exe", r.version));
+        download(i, &setup, progress, cancel)?;
+        std::process::Command::new(&setup)
+            .args(setup_args(&current()))
+            .spawn()
+            .map_err(|e| format!("Couldn't start Setup ({}): {e}", setup.display()))?;
+        return Ok(Installed::Handoff);
     }
     if !can_write(&dir) {
         let keep = downloads().join(format!("MediaRenamer2-{}{}", r.version, if cfg!(windows) { ".exe" } else { "-linux-x86_64.tar.gz" }));
@@ -400,6 +434,41 @@ mod tests {
         assert_eq!(r.asset.sha256, "6a2878cda3458d031b01933fa2b5e3d283fa3ca8689e9996eef4ca1d8616c12e");
         assert_eq!(r.asset.url, "https://github.com/Vippster/media-renamer/releases/download/v2.2.0/MediaRenamer2.exe");
         assert_eq!(r.notes, "Fixes things.");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn picks_up_the_installer_when_the_release_has_one() {
+        let setup = |tag: &str| {
+            json!({ "name": INSTALLER, "size": 6393449,
+                    "browser_download_url": format!("https://github.com/{REPO}/releases/download/{tag}/{INSTALLER}"),
+                    "digest": "sha256:8d5962629c952e86980a6932b0f63f5a99ce62c06bb75e48760747f7c215b19d" })
+        };
+        let with = |installer: Value| {
+            let mut v = release("v2.3.0", good_asset("v2.3.0"));
+            v["assets"].as_array_mut().unwrap().push(installer);
+            match evaluate(&v, "2.2.0", ASSET).unwrap() {
+                Check::Available(r) => r.installer,
+                other => panic!("{other:?}"),
+            }
+        };
+        let i = with(setup("v2.3.0")).expect("installer");
+        assert_eq!(i.url, "https://github.com/Vippster/media-renamer/releases/download/v2.3.0/MediaRenamer2-Setup.exe");
+        assert_eq!(i.size, 6393449);
+        // A release without one (2.1.0 and older), or with an unsafe one, still offers the program itself.
+        let Check::Available(r) = evaluate(&release("v2.3.0", good_asset("v2.3.0")), "2.2.0", ASSET).unwrap() else { panic!() };
+        assert_eq!(r.installer, None);
+        let mut elsewhere = setup("v2.3.0");
+        elsewhere["browser_download_url"] = json!("https://evil.example/MediaRenamer2-Setup.exe");
+        assert_eq!(with(elsewhere), None);
+        let mut no_digest = setup("v2.3.0");
+        no_digest["digest"] = Value::Null;
+        assert_eq!(with(no_digest), None);
+    }
+
+    #[test]
+    fn setup_is_started_quietly_and_told_where_it_came_from() {
+        assert_eq!(setup_args("2.2.0"), ["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/UPDATE", "/FROM=2.2.0"]);
     }
 
     #[test]
