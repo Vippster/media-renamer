@@ -83,9 +83,16 @@ jobs:
           sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libssl-dev
 
       # The installer's dark wizard needs Inno Setup 6.7 or newer (the same version as installer/build-setup.ps1 is tested with).
+      # Chocolatey stops at 6.7.1, so it comes from Inno Setup's own GitHub release, checked against a known hash.
       - name: Install Inno Setup
         if: matrix.name == 'windows'
-        run: choco install innosetup --version=6.7.3 --no-progress -y
+        shell: pwsh
+        run: |
+          $exe = "$env:RUNNER_TEMP\innosetup-6.7.3.exe"
+          Invoke-WebRequest https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe -OutFile $exe
+          if ((Get-FileHash $exe -Algorithm SHA256).Hash -ne '9C73C3BAE7ED48D44112A0F48E66742C00090BDB5BEF71D9D3C056C66E97B732') { throw 'Inno Setup download has the wrong hash' }
+          Start-Process $exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/ALLUSERS','/DIR=C:\InnoSetup' -Wait
+          if (-not (Test-Path 'C:\InnoSetup\ISCC.exe')) { throw 'Inno Setup did not install' }
 
       - name: Build (Windows)
         if: matrix.name == 'windows'
@@ -95,7 +102,7 @@ jobs:
           mkdir out
           cp target/release/MediaRenamer2.exe out/MediaRenamer2.exe
           VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
-          "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" //Q "//DAppVersion=$VERSION" installer/MediaRenamer2.iss
+          "/c/InnoSetup/ISCC.exe" //Q "//DAppVersion=$VERSION" installer/MediaRenamer2.iss
           cp dist/MediaRenamer2-Setup.exe out/MediaRenamer2-Setup.exe
 
       - name: Build (Linux)
